@@ -1,0 +1,328 @@
+# CI - Basic Quality Gates
+# Simple, pragmatic CI for project bootstrap phase
+#
+# This workflow grows with your codebase. Start simple, add complexity when needed.
+#
+# Current checks:
+# - Secret detection (blocks credential leaks)
+# - Go quality gates (linting, tests, build verification)
+# - Biome formatting/linting (TypeScript/JavaScript)
+# - Basic validation (files exist, structure is correct)
+#
+# As you add more code, we'll add:
+# - Integration tests
+# - Coverage requirements
+# - Security scanning
+# - Benchmark regression detection
+
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: 
+      - main
+      - 'feat/**'
+      - 'fix/**'
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: '1.25'
+  GOLANGCI_LINT_VERSION: 'v2.7.2'
+
+jobs:
+  # CRITICAL: Secret detection - runs always
+  secrets:
+    name: Secret Detection
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Check if secrets are available
+        id: secrets_check
+        run: |
+          if [ -z "${{ secrets.GITLEAKS_LICENSE }}" ]; then
+            echo "available=false" >> $GITHUB_OUTPUT
+            echo "⚠️  GITLEAKS_LICENSE not available (expected for Dependabot PRs)"
+          else
+            echo "available=true" >> $GITHUB_OUTPUT
+            echo "✓ GITLEAKS_LICENSE available"
+          fi
+
+      - name: Run Gitleaks
+        if: steps.secrets_check.outputs.available == 'true'
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
+      - name: Skip Gitleaks (Dependabot)
+        if: steps.secrets_check.outputs.available == 'false'
+        run: |
+          echo "ℹ️  Skipping Gitleaks scan - secrets not available"
+          echo "   This is expected for Dependabot PRs due to security restrictions"
+          echo "   Dependabot PRs only update dependencies, secret leaks are unlikely"
+
+  # Go quality gates - linting, tests, build verification
+  go-quality:
+    name: Go Quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Check for Go files
+        id: check
+        run: |
+          if find . -type f -name "*.go" -not -path "*/node_modules/*" | grep -q .; then
+            echo "has_files=true" >> $GITHUB_OUTPUT
+            echo "✓ Go files found"
+          else
+            echo "has_files=false" >> $GITHUB_OUTPUT
+            echo "ℹ️ No Go files found yet"
+          fi
+
+      - name: Set up Go
+        if: steps.check.outputs.has_files == 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      - name: Download dependencies
+        if: steps.check.outputs.has_files == 'true'
+        run: |
+          echo "📥 Downloading Go dependencies..."
+          if [ -f "go.mod" ]; then
+            go mod download
+            echo "✓ Dependencies downloaded"
+          else
+            echo "⚠️  No go.mod found"
+          fi
+
+      - name: Run gofmt
+        if: steps.check.outputs.has_files == 'true'
+        run: |
+          echo "🔍 Checking gofmt..."
+          unformatted=$(gofmt -l . | grep -v "node_modules" || true)
+          if [ -n "$unformatted" ]; then
+            echo "❌ The following files are not formatted:"
+            echo "$unformatted" | sed 's/^/  /'
+            echo ""
+            echo "Run: gofmt -w ."
+            exit 1
+          fi
+          echo "✅ All Go files are properly formatted"
+
+      - name: Run goimports
+        if: steps.check.outputs.has_files == 'true'
+        run: |
+          echo "🔍 Checking goimports..."
+          go install golang.org/x/tools/cmd/goimports@v0.29.0
+          issues=$(find . -name "*.go" -not -path "*/node_modules/*" -exec goimports -l {} \; | grep -v "^$" || true)
+          if [ -n "$issues" ]; then
+            echo "❌ The following files have import issues:"
+            echo "$issues" | sed 's/^/  /'
+            echo ""
+            echo "Run: goimports -w ."
+            exit 1
+          fi
+          echo "✅ All imports are properly organized"
+
+      - name: Run golangci-lint
+        if: steps.check.outputs.has_files == 'true'
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+          args: --timeout=5m
+          skip-cache: false
+
+      - name: Run tests
+        if: steps.check.outputs.has_files == 'true'
+        run: |
+          echo "🧪 Running Go tests..."
+          if [ -f "go.mod" ]; then
+            go test -v -race -timeout=3m ./...
+            echo ""
+            echo "✅ All tests passed"
+          else
+            echo "⚠️  No go.mod found, skipping tests"
+          fi
+
+      - name: Build verification
+        if: steps.check.outputs.has_files == 'true'
+        run: |
+          echo "🔨 Verifying builds..."
+          if [ -f "main.go" ]; then
+            echo "→ Building main.go"
+            CGO_ENABLED=0 go build -v . || exit 1
+            echo "✅ Build successful"
+          else
+            echo "ℹ️  No main.go found, skipping build verification"
+          fi
+
+  # Code quality for TS/JS files
+  biome:
+    name: Code Quality (Biome)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Biome
+        run: |
+          curl -fsSL https://biomejs.dev/install.sh | bash
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Check for JS/TS files
+        id: check
+        run: |
+          if find . -type f \( -name "*.ts" -o -name "*.tsx" -o -name "*.js" -o -name "*.jsx" \) | grep -q .; then
+            echo "has_files=true" >> $GITHUB_OUTPUT
+          else
+            echo "has_files=false" >> $GITHUB_OUTPUT
+            echo "ℹ️ No TypeScript/JavaScript files found yet"
+          fi
+
+      - name: Run Biome
+        if: steps.check.outputs.has_files == 'true'
+        run: |
+          if [ -f "biome.json" ]; then
+            $HOME/.local/bin/biome check --diagnostic-level=error .
+          else
+            echo "⚠️ No biome.json found, skipping"
+          fi
+
+  # Structure validation - ensure repo is set up correctly
+  structure:
+    name: Repository Structure
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Validate required files
+        run: |
+          echo "✓ Checking required files..."
+          required_files=(
+            "README.md"
+            "LICENSE.md"
+            "SECURITY.md"
+            ".gitignore"
+          )
+          
+          for file in "${required_files[@]}"; do
+            if [ ! -f "$file" ]; then
+              echo "❌ Missing required file: $file"
+              exit 1
+            fi
+            echo "✓ Found: $file"
+          done
+
+      - name: Check for sensitive files
+        run: |
+          echo "🔍 Checking for accidentally committed sensitive files..."
+          sensitive_patterns=(
+            "*.env"
+            ".env.*"
+            "*.pem"
+            "*.key"
+            "credentials.json"
+          )
+          
+          found_sensitive=false
+          for pattern in "${sensitive_patterns[@]}"; do
+            if find . -name "$pattern" -not -path "*/node_modules/*" | grep -q .; then
+              echo "❌ Found sensitive file matching: $pattern"
+              find . -name "$pattern" -not -path "*/node_modules/*"
+              found_sensitive=true
+            fi
+          done
+          
+          if [ "$found_sensitive" = true ]; then
+            echo ""
+            echo "❌ Sensitive files should not be committed"
+            echo "   Add them to .gitignore"
+            exit 1
+          fi
+          
+          echo "✅ No sensitive files found"
+
+      - name: Validate Go module structure
+        run: |
+          echo "🔍 Validating Go module structure..."
+          if [ -f "go.mod" ]; then
+            echo "→ Checking root module"
+            if [ ! -f "go.sum" ]; then
+              echo "  ⚠️  Missing go.sum (run: go mod download)"
+            fi
+            
+            # Check for vendor directory (we're not using vendoring)
+            if [ -d "vendor" ]; then
+              echo "  ⚠️  Vendor directory found (should be in .gitignore)"
+            fi
+            echo "✅ Go module structure looks good"
+          else
+            echo "ℹ️  No go.mod found (expected for new repositories)"
+          fi
+
+  # Summary
+  ci-success:
+    name: CI Passed
+    runs-on: ubuntu-latest
+    needs: [secrets, go-quality, biome, structure]
+    if: always()
+    steps:
+      - name: Check results
+        run: |
+          echo "📊 CI Results Summary"
+          echo "===================="
+          echo ""
+          
+          # Critical checks (must pass or skip gracefully)
+          if [ "${{ needs.secrets.result }}" == "failure" ]; then
+            echo "❌ Secret detection failed - DO NOT MERGE"
+            exit 1
+          elif [ "${{ needs.secrets.result }}" == "success" ]; then
+            echo "✅ Secret detection: passed"
+          else
+            echo "⏭️  Secret detection: skipped (Dependabot PR)"
+          fi
+          
+          # Go quality (should pass if Go files exist)
+          if [ "${{ needs.go-quality.result }}" == "failure" ]; then
+            echo "❌ Go quality checks failed"
+            exit 1
+          elif [ "${{ needs.go-quality.result }}" == "success" ]; then
+            echo "✅ Go quality: passed"
+          else
+            echo "⏭️  Go quality: skipped (no Go files)"
+          fi
+          
+          # Other checks
+          if [ "${{ needs.biome.result }}" == "failure" ]; then
+            echo "❌ Biome checks failed"
+            exit 1
+          elif [ "${{ needs.biome.result }}" == "success" ]; then
+            echo "✅ Biome: passed"
+          else
+            echo "⏭️  Biome: skipped"
+          fi
+          
+          if [ "${{ needs.structure.result }}" != "success" ]; then
+            echo "❌ Structure validation failed"
+            exit 1
+          fi
+          echo "✅ Structure validation: passed"
+          
+          echo ""
+          echo "✅ All checks passed - ready to merge!"
+

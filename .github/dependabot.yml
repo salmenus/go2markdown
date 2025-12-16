@@ -1,0 +1,68 @@
+# Dependabot configuration for go2markdown
+# Automates dependency updates to keep the project secure and current
+#
+# Philosophy: Stay current, but controlled
+# - Weekly checks (not daily - avoid noise)
+# - Grouped updates where sensible
+# - Security updates: immediate
+# - Version updates: weekly batch
+
+version: 2
+updates:
+  # Go modules - root module
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "go"
+      - "automated"
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+    groups:
+      # Group patch updates together
+      go-patch-updates:
+        patterns:
+          - "*"
+        update-types:
+          - "patch"
+      # Group minor updates for related packages
+      charmbracelet:
+        patterns:
+          - "github.com/charmbracelet/*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # GitHub Actions
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+    open-pull-requests-limit: 3
+    labels:
+      - "dependencies"
+      - "github-actions"
+      - "ci"
+      - "automated"
+    commit-message:
+      prefix: "chore(ci)"
+      include: "scope"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+# Note: Dependabot will automatically create PRs for security vulnerabilities
+# regardless of schedule configuration
+

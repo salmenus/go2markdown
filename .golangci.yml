@@ -1,0 +1,101 @@
+# golangci-lint v2.7.2 configuration for go2markdown
+# https://golangci-lint.run/docs/configuration/file/
+#
+# DevOps Philosophy:
+# - Catch real bugs, not style bikeshedding
+# - Fast feedback for developers (<15s)
+# - Fail fast on critical issues (security, bugs)
+# - Observability through comprehensive checks
+# - Pragmatic for CLI tools and team velocity
+
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+  go: "1.25"
+  modules-download-mode: readonly
+  allow-parallel-runners: true
+
+linters:
+  # Start with battle-tested standard set (errcheck, govet, ineffassign, staticcheck, unused)
+  default: standard
+  
+  enable:
+    # === Critical Bug Detection (Hightower: "fail fast") ===
+    - errcheck        # Unchecked errors are bugs waiting to happen
+    - govet           # Go's own vet tool - trust the compiler team
+    - ineffassign     # Dead assignments indicate logic errors
+    - staticcheck     # Comprehensive static analysis (includes gosimple, megacheck)
+    - unused          # Dead code is technical debt
+    
+    # === Error Handling Best Practices (Go 1.13+) ===
+    - errname         # Sentinel errors must be identifiable (ErrNotFound, not errorNotFound)
+    - errorlint       # Error wrapping done right (errors.Is/As)
+    
+    # === Code Quality (Frazelle: "understand your systems") ===
+    - goconst         # DRY principle - repeated strings -> constants
+    - gocritic        # Catches subtle bugs, performance issues, style problems
+    - gocyclo         # Complexity > 15 kills maintainability
+    - misspell        # Typos hurt professionalism
+    - unconvert       # Unnecessary type conversions add noise
+    
+    # === Performance (Majors: "observable systems") ===
+    - prealloc        # Pre-allocate slices when size is known (reduces GC pressure)
+    
+    # === Best Practices ===
+    - noctx           # HTTP requests need context for cancellation/tracing
+    
+    # === Testing Quality ===
+    - testifylint     # Proper use of testify assertions for better error traces
+  
+  disable:
+    # === Too Opinionated (Hashimoto: "pragmatic cloud") ===
+    - dupl            # Code similarity detection has false positives
+    - exhaustive      # Exhaustive switch too strict for evolving enums
+    - funlen          # Function length is not a reliable quality metric
+    - gochecknoglobals # CLI tools reasonably use package-level configuration
+    - gochecknoinits  # init() is a standard Go pattern (e.g., flag registration)
+    - godot           # Comment punctuation is bikeshedding
+    - godox           # TODO/FIXME are useful workflow markers
+    - lll             # Line length handled by gofmt philosophy
+    - mnd             # Magic number detector: too many false positives (ports, buffer sizes)
+    - nlreturn        # Newline before return is personal preference
+    - paralleltest    # Not all tests benefit from t.Parallel() (integration tests, etc.)
+    - revive          # False positives on standard package names ("utils", "internal")
+    - thelper         # False positives on table-driven test validators (they're not helpers)
+    - varnamelen      # Short names are idiomatic Go (i, j, k, err, ctx)
+    - wsl             # Whitespace linter is too opinionated
+    
+    # === Project-Specific (CLI tool context) ===
+    - gosec           # File permissions in test fixtures are not security issues
+    - wrapcheck       # Too strict for internal CLI tools (vs. public libraries)
+    - exhaustruct     # Struct initialization style is case-dependent
+
+issues:
+  max-issues-per-linter: 0  # Show everything - transparency is key
+  max-same-issues: 0         # Don't hide repeated issues
+
+output:
+  formats:
+    text:
+      print-linter-name: true
+      print-issued-lines: true
+  sort-order:
+    - linter    # Group by linter for easier triage
+    - severity  # Then by severity
+    - file      # Then by location
+  show-stats: true  # Visibility into what's being caught
+
+severity:
+  default: error  # Fail CI on any issue by default
+  
+  rules:
+    # Bug detectors always fail CI
+    - linters: [errcheck, govet, staticcheck]
+      severity: error
+    
+    # Code quality can be addressed iteratively
+    - linters: [gocritic, gocyclo, misspell]
+      severity: warning
+

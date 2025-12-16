@@ -1,0 +1,259 @@
+# Lefthook configuration for go2markdown
+# See https://github.com/evilmartians/lefthook for documentation
+#
+# This configuration handles:
+# - Go code in the root module
+# - TypeScript/JavaScript code (if present)
+# - Commit message validation using Conventional Commits
+#
+# Performance Strategy:
+# - pre-commit: Fast formatters and basic checks (~5-15 seconds)
+# - pre-push: Comprehensive linting and tests (~30-120 seconds)
+#
+# Expected execution times (with typical changes):
+# - pre-commit: 5-15s (formatters + secret detection on staged files)
+# - pre-push: 30-120s (full linting on changed packages)
+#
+# Installation:
+# 1. With lefthook: lefthook install (requires lefthook to be installed)
+
+pre-commit:
+  parallel: true
+  commands:
+    # Secret detection - runs on ALL files
+    secrets:
+      run: |
+        if command -v gitleaks >/dev/null 2>&1; then
+          gitleaks detect --no-banner --verbose
+        else
+          echo "⚠️  gitleaks not found. Install with: go install github.com/zricethezav/gitleaks/v8@v8.30.0"
+          echo "   Skipping gitleaks check..."
+          exit 0
+        fi
+      glob: '*'
+      stage_fixed: false
+
+    # Go code formatting with gofmt
+    gofmt:
+      run: |
+        # Find all staged .go files
+        staged_go_files=$(git diff --cached --name-only --diff-filter=ACM | grep '\.go$' || true)
+
+        if [ -z "$staged_go_files" ]; then
+          exit 0
+        fi
+
+        # Check if we have a go.mod at root
+        if [ ! -f "go.mod" ]; then
+          echo "⚠️  No go.mod found at root, skipping gofmt check"
+          exit 0
+        fi
+
+        # Check formatting for staged files
+        unformatted=$(echo "$staged_go_files" | xargs gofmt -l 2>/dev/null || true)
+        
+        if [ -n "$unformatted" ]; then
+          echo "❌ gofmt: Files need formatting:"
+          echo "$unformatted" | sed 's/^/  /'
+          echo "  Run: gofmt -w ."
+          exit 1
+        fi
+      stage_fixed: true
+      glob: '*.go'
+
+    # Go import organization with goimports
+    goimports:
+      run: |
+        # Find goimports in PATH or common Go bin locations
+        GOIMPORTS_CMD=""
+        if command -v goimports &> /dev/null; then
+          GOIMPORTS_CMD="goimports"
+        elif [ -f "$HOME/go/bin/goimports" ]; then
+          GOIMPORTS_CMD="$HOME/go/bin/goimports"
+        elif [ -f "$HOME/.local/bin/goimports" ]; then
+          GOIMPORTS_CMD="$HOME/.local/bin/goimports"
+        fi
+
+        if [ -z "$GOIMPORTS_CMD" ]; then
+          echo "⚠️  goimports not found. Install with: go install golang.org/x/tools/cmd/goimports@v0.29.0"
+          echo "   Skipping goimports check..."
+          exit 0
+        fi
+
+        staged_go_files=$(git diff --cached --name-only --diff-filter=ACM | grep '\.go$' || true)
+
+        if [ -z "$staged_go_files" ]; then
+          exit 0
+        fi
+
+        # Check if we have a go.mod at root
+        if [ ! -f "go.mod" ]; then
+          echo "⚠️  No go.mod found at root, skipping goimports check"
+          exit 0
+        fi
+
+        failed=0
+        for file in $staged_go_files; do
+          diff_output=$("$GOIMPORTS_CMD" -d "$file" 2>/dev/null || true)
+          
+          if [ -n "$diff_output" ]; then
+            echo "❌ goimports: Import issues in $file:"
+            echo "$diff_output" | sed 's/^/  /'
+            echo "  Run: $GOIMPORTS_CMD -w $file"
+            failed=1
+          fi
+        done
+
+        if [ $failed -eq 1 ]; then
+          exit 1
+        fi
+      stage_fixed: true
+      glob: '*.go'
+
+    # TypeScript/JavaScript formatting and linting with biome
+    biome:
+      run: |
+        if command -v biome >/dev/null 2>&1; then
+          biome check --write {staged_files}
+        else
+          echo "⚠️  biome not found. Install with:"
+          echo "   • Homebrew: brew install biome"
+          echo "   • npm:      npm install -g @biomejs/biome@^2.3.8"
+          echo "   • pnpm:     pnpm add -g @biomejs/biome@^2.3.8"
+          echo "   Skipping biome check..."
+          exit 0
+        fi
+      glob: '*.{js,jsx,ts,tsx,json,jsonc}'
+      stage_fixed: true
+
+pre-push:
+  parallel: true
+  commands:
+    # Go comprehensive linting with golangci-lint (runs on push, not commit)
+    golangci-lint:
+      run: |
+        # Find golangci-lint in PATH or common Go bin locations
+        GOLANGCI_LINT_CMD=""
+        if command -v golangci-lint &> /dev/null; then
+          GOLANGCI_LINT_CMD="golangci-lint"
+        elif [ -f "$HOME/go/bin/golangci-lint" ]; then
+          GOLANGCI_LINT_CMD="$HOME/go/bin/golangci-lint"
+        elif [ -f "$HOME/.local/bin/golangci-lint" ]; then
+          GOLANGCI_LINT_CMD="$HOME/.local/bin/golangci-lint"
+        fi
+
+        if [ -z "$GOLANGCI_LINT_CMD" ]; then
+          echo "⚠️  golangci-lint not found. Install with: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.7.2"
+          echo "   Skipping golangci-lint check..."
+          exit 0
+        fi
+
+        # Check if we have a go.mod at root
+        if [ ! -f "go.mod" ]; then
+          echo "⚠️  No go.mod found at root, skipping golangci-lint"
+          exit 0
+        fi
+
+        # Get all Go files changed since the remote branch
+        changed_go_files=$(git diff --name-only origin/main...HEAD | grep '\.go$' || true)
+
+        if [ -z "$changed_go_files" ]; then
+          echo "✅ No Go files changed, skipping golangci-lint"
+          exit 0
+        fi
+
+        # Extract unique package directories from changed files
+        packages=$(echo "$changed_go_files" | xargs -n1 dirname | sort -u | sed 's|^|./|' || echo "./...")
+        
+        # Run golangci-lint on changed packages
+        echo "🔍 Running golangci-lint on changed packages..."
+        if ! "$GOLANGCI_LINT_CMD" run $packages; then
+          echo "❌ golangci-lint found issues"
+          exit 1
+        fi
+        echo "✅ golangci-lint passed"
+      glob: '*.go'
+
+    # Go tests - runs when Go files change
+    go-test:
+      run: |
+        # Check if we have a go.mod at root
+        if [ ! -f "go.mod" ]; then
+          echo "⚠️  No go.mod found at root, skipping tests"
+          exit 0
+        fi
+
+        # Get all Go files changed since the remote branch
+        changed_go_files=$(git diff --name-only origin/main...HEAD | grep '\.go$' || true)
+        
+        if [ -z "$changed_go_files" ]; then
+          echo "✅ No Go files changed, skipping tests"
+          exit 0
+        fi
+
+        echo "🧪 Running tests for changed packages..."
+        # Extract unique package directories and run tests
+        packages=$(echo "$changed_go_files" | xargs -n1 dirname | sort -u | sed 's|^|./|' || echo "./...")
+        if ! go test -v $packages; then
+          echo "❌ Tests failed"
+          exit 1
+        fi
+        echo "✅ Tests passed"
+      glob: '*.go'
+
+commit-msg:
+  commands:
+    commitlint:
+      run: |
+        # Find commitlint (Go-based) - check Go locations first
+        COMMITLINT_CMD=""
+        
+        # Priority 1: Check Go bin directories first
+        if [ -f "$HOME/go/bin/commitlint" ]; then
+          COMMITLINT_CMD="$HOME/go/bin/commitlint"
+        elif [ -f "$HOME/.local/bin/commitlint" ]; then
+          COMMITLINT_CMD="$HOME/.local/bin/commitlint"
+        elif command -v commitlint >/dev/null 2>&1; then
+          # Check if the one in PATH is the Go version
+          COMMITLINT_PATH=$(command -v commitlint)
+          # Try to detect if it's the Go version (it outputs simpler version info)
+          if "$COMMITLINT_PATH" --version 2>&1 | grep -qv "@commitlint"; then
+            COMMITLINT_CMD="$COMMITLINT_PATH"
+          fi
+        fi
+
+        # If Go-based commitlint not found, fall back to regex validation
+        if [ -z "$COMMITLINT_CMD" ]; then
+          echo "ℹ️  Go-based commitlint not found. Using regex validation."
+          echo "   For better validation, install: go install github.com/conventionalcommit/commitlint@v0.9.0"
+          
+          commit_msg_file={1}
+          commit_msg=$(cat "$commit_msg_file")
+          
+          # Skip validation for merge commits
+          if echo "$commit_msg" | grep -q "^Merge"; then
+            exit 0
+          fi
+          
+          # Validate conventional commit format
+          if ! echo "$commit_msg" | grep -qE "^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\(.+\))?: .{1,}"; then
+            echo "❌ Commit message does not follow Conventional Commits format"
+            echo ""
+            echo "Expected format: <type>(<scope>): <subject>"
+            echo ""
+            echo "Valid types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert"
+            echo ""
+            echo "Examples:"
+            echo "  feat(api): add WebSocket support"
+            echo "  fix(server): resolve timeout issue"
+            echo "  docs: update API documentation"
+            echo ""
+            exit 1
+          fi
+          exit 0
+        fi
+
+        # Run Go-based commitlint on the commit message
+        "$COMMITLINT_CMD" lint --msg {1}
+      fail_text: 'Commit message does not follow Conventional Commits format'
+
