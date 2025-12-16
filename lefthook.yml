@@ -3,7 +3,6 @@
 #
 # This configuration handles:
 # - Go code in the root module
-# - TypeScript/JavaScript code (if present)
 # - Commit message validation using Conventional Commits
 #
 # Performance Strategy:
@@ -109,22 +108,6 @@ pre-commit:
         fi
       stage_fixed: true
       glob: '*.go'
-
-    # TypeScript/JavaScript formatting and linting with biome
-    biome:
-      run: |
-        if command -v biome >/dev/null 2>&1; then
-          biome check --write {staged_files}
-        else
-          echo "⚠️  biome not found. Install with:"
-          echo "   • Homebrew: brew install biome"
-          echo "   • npm:      npm install -g @biomejs/biome@^2.3.8"
-          echo "   • pnpm:     pnpm add -g @biomejs/biome@^2.3.8"
-          echo "   Skipping biome check..."
-          exit 0
-        fi
-      glob: '*.{js,jsx,ts,tsx,json,jsonc}'
-      stage_fixed: true
 
 pre-push:
   parallel: true

@@ -6,7 +6,6 @@
 # Current checks:
 # - Secret detection (blocks credential leaks)
 # - Go quality gates (linting, tests, build verification)
-# - Biome formatting/linting (TypeScript/JavaScript)
 # - Basic validation (files exist, structure is correct)
 #
 # As you add more code, we'll add:
@@ -171,37 +170,6 @@ jobs:
             echo "ℹ️  No main.go found, skipping build verification"
           fi
 
-  # Code quality for TS/JS files
-  biome:
-    name: Code Quality (Biome)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Setup Biome
-        run: |
-          curl -fsSL https://biomejs.dev/install.sh | bash
-          echo "$HOME/.local/bin" >> $GITHUB_PATH
-
-      - name: Check for JS/TS files
-        id: check
-        run: |
-          if find . -type f \( -name "*.ts" -o -name "*.tsx" -o -name "*.js" -o -name "*.jsx" \) | grep -q .; then
-            echo "has_files=true" >> $GITHUB_OUTPUT
-          else
-            echo "has_files=false" >> $GITHUB_OUTPUT
-            echo "ℹ️ No TypeScript/JavaScript files found yet"
-          fi
-
-      - name: Run Biome
-        if: steps.check.outputs.has_files == 'true'
-        run: |
-          if [ -f "biome.json" ]; then
-            $HOME/.local/bin/biome check --diagnostic-level=error .
-          else
-            echo "⚠️ No biome.json found, skipping"
-          fi
-
   # Structure validation - ensure repo is set up correctly
   structure:
     name: Repository Structure
@@ -278,7 +246,7 @@ jobs:
   ci-success:
     name: CI Passed
     runs-on: ubuntu-latest
-    needs: [secrets, go-quality, biome, structure]
+    needs: [secrets, go-quality, structure]
     if: always()
     steps:
       - name: Check results
@@ -307,16 +275,7 @@ jobs:
             echo "⏭️  Go quality: skipped (no Go files)"
           fi
           
-          # Other checks
-          if [ "${{ needs.biome.result }}" == "failure" ]; then
-            echo "❌ Biome checks failed"
-            exit 1
-          elif [ "${{ needs.biome.result }}" == "success" ]; then
-            echo "✅ Biome: passed"
-          else
-            echo "⏭️  Biome: skipped"
-          fi
-          
+          # Structure validation
           if [ "${{ needs.structure.result }}" != "success" ]; then
             echo "❌ Structure validation failed"
             exit 1

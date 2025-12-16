@@ -15,7 +15,6 @@ We follow the principle: *"Do things that don't scale, then scale things that wo
 **What it does:**
 - ✅ Secret detection (Gitleaks) - prevents credential leaks
 - ✅ **Go quality gates** - linting, tests, build verification (golangci-lint, gofmt, goimports)
-- ✅ Code quality (Biome) - TypeScript/JavaScript linting
 - ✅ Structure validation - ensures required files exist
 
 **Runs on:**
@@ -28,7 +27,7 @@ We follow the principle: *"Do things that don't scale, then scale things that wo
 
 Pre-commit hooks run locally:
 - Secret detection
-- Code formatting (gofmt, goimports, biome)
+- Code formatting (gofmt, goimports)
 - Commit message validation (Conventional Commits)
 
 Pre-push hooks run locally:
