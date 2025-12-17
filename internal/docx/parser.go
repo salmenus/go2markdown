@@ -13,32 +13,77 @@ import (
 	"github.com/gomutex/godocx/wml/stypes"
 )
 
+// Logger defines the interface for structured logging.
+// Implementations can use any logging library (e.g., zerolog, zap, logrus).
+// If nil, no logging is performed.
+type Logger interface {
+	// Warn logs a warning message with optional fields.
+	// Fields should be key-value pairs (e.g., "category", "image", "error", err).
+	Warn(msg string, fields ...interface{})
+	// Debug logs a debug message with optional fields.
+	Debug(msg string, fields ...interface{})
+}
+
 // Parser handles DOCX parsing and content extraction.
-type Parser struct{}
+type Parser struct {
+	logger Logger // Optional structured logger (nil = no logging)
+}
 
 // NewParser creates a new DOCX parser instance.
 func NewParser() *Parser {
 	return &Parser{}
 }
 
+// NewParserWithLogger creates a new DOCX parser instance with structured logging.
+func NewParserWithLogger(logger Logger) *Parser {
+	return &Parser{logger: logger}
+}
+
+// addWarning adds a warning to the document data and optionally logs it.
+func (p *Parser) addWarning(data *types.DocumentData, category, message string, err error) {
+	warning := types.Warning{
+		Category: category,
+		Message:  message,
+		Error:    err,
+	}
+	data.Warnings = append(data.Warnings, warning)
+
+	// Log warning if logger is available
+	if p.logger != nil {
+		if err != nil {
+			p.logger.Warn(message, "category", category, "error", err)
+		} else {
+			p.logger.Warn(message, "category", category)
+		}
+	}
+}
+
 // Parse extracts content from a DOCX file and returns structured document data.
+// Warnings are collected for non-fatal issues (e.g., failed image extraction,
+// table extraction issues) and returned in DocumentData.Warnings.
 func (p *Parser) Parse(filePath string) (*types.DocumentData, error) {
 	rootDoc, err := godocx.OpenDocument(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open DOCX file: %w", err)
 	}
+
+	data := &types.DocumentData{}
+
+	// Ensure document is closed, adding warning if close fails
 	defer func() {
 		if closeErr := rootDoc.Close(); closeErr != nil {
-			// Log error but don't fail parsing if close fails
-			_ = closeErr
+			// Add warning about close failure
+			p.addWarning(data, "close", "failed to close document", closeErr)
+			// Also log if logger is available
+			if p.logger != nil {
+				p.logger.Warn("failed to close document", "error", closeErr)
+			}
 		}
 	}()
 
 	if rootDoc.Document == nil || rootDoc.Document.Body == nil {
 		return nil, fmt.Errorf("document body is empty")
 	}
-
-	data := &types.DocumentData{}
 
 	// Extract content from document body
 	for _, child := range rootDoc.Document.Body.Children {
@@ -47,7 +92,7 @@ func (p *Parser) Parse(filePath string) (*types.DocumentData, error) {
 			p.extractParagraphContent(child.Para, rootDoc, data)
 		} else if child.Table != nil {
 			// Extract table content
-			table := p.extractTable(child.Table)
+			table := p.extractTable(child.Table, data)
 			if table != nil {
 				data.Tables = append(data.Tables, *table)
 			}
@@ -55,13 +100,8 @@ func (p *Parser) Parse(filePath string) (*types.DocumentData, error) {
 	}
 
 	// Extract images from relationships
-	images, err := p.extractImages(rootDoc)
-	if err != nil {
-		// Log error but don't fail - images are optional
-		_ = err
-	} else {
-		data.Images = images
-	}
+	// Warnings are automatically added to data.Warnings by extractImages
+	data.Images, _ = p.extractImages(rootDoc, data)
 
 	return data, nil
 }
@@ -317,23 +357,65 @@ func (p *Parser) detectHeading(ct *ctypes.Paragraph, rootDoc *docx.RootDoc) int 
 }
 
 // extractTable extracts table structure and content.
-// Note: The godocx library doesn't expose a public API for reading table content,
-// so we use reflection to access the unexported 'ct' field. This is a pragmatic
-// solution when the library API is incomplete.
-func (p *Parser) extractTable(table *docx.Table) *types.Table {
+//
+// WARNING: This function uses unsafe.Pointer to access unexported fields in the
+// godocx library. This breaks Go's type safety guarantees and will fail silently
+// if the library's internal structure changes.
+//
+// Why unsafe is necessary:
+//  1. The godocx library (github.com/gomutex/godocx) does not provide a public API
+//     for reading table content. The docx.Table type only exposes methods for
+//     writing/creating tables, not reading existing table data.
+//  2. The table data is stored in an unexported 'ct' field of type ctypes.Table.
+//  3. Reflection alone cannot access unexported fields - reflect.Value.Interface()
+//     panics when called on unexported fields.
+//  4. Alternative approaches considered:
+//     - Forking godocx: Would require maintaining a fork and keeping it in sync
+//     - Using a different library: Would require rewriting the entire parser
+//     - Requesting upstream changes: No guarantee of timeline or acceptance
+//     - Using unsafe: Pragmatic solution that works with current library version
+//
+// Safety measures:
+// 1. Reflection validation: We verify the 'ct' field exists before accessing it
+// 2. Safe fallback: If reflection fails, we return an empty table and add a warning
+// 3. Unit tests: TestExtractTable_StructureValidation detects if upstream structure changes
+// 4. Version pinning: go.mod pins godocx version to prevent unexpected updates
+//
+// If this function fails silently (returns empty table), check:
+// - Has godocx been updated? Check go.mod version
+// - Run tests: go test -v ./internal/docx/... -run TestExtractTable_StructureValidation
+// - Check DocumentData.Warnings for table extraction warnings
+func (p *Parser) extractTable(table *docx.Table, data *types.DocumentData) *types.Table {
 	var rows [][]types.Cell
 
-	// Access table complex type using reflection to access unexported 'ct' field
-	// The Table struct has an unexported 'ct' field of type ctypes.Table
+	// Step 1: Validate structure using reflection (safe)
+	// This will fail gracefully if the structure changes
 	v := reflect.ValueOf(table).Elem()
-	ctField := v.FieldByName("ct")
-	if !ctField.IsValid() {
-		// If we can't access the field, return empty table
+	if !v.IsValid() {
+		// Safe fallback: return empty table if reflection fails
+		p.addWarning(data, "table", "failed to extract table: invalid table structure", nil)
 		return &types.Table{Rows: rows}
 	}
 
-	// Use unsafe to access the unexported field value
+	ctField := v.FieldByName("ct")
+	if !ctField.IsValid() {
+		// Safe fallback: field doesn't exist (structure changed)
+		// This is expected if godocx library internals change
+		p.addWarning(data, "table", "failed to extract table: 'ct' field not found (library structure may have changed)", nil)
+		return &types.Table{Rows: rows}
+	}
+
+	// Step 2: Validate field type matches expected structure
+	// This helps catch type changes even if field name remains
+	if ctField.Type() != reflect.TypeOf((*ctypes.Table)(nil)).Elem() {
+		// Safe fallback: field type changed (structure changed)
+		p.addWarning(data, "table", fmt.Sprintf("failed to extract table: 'ct' field type mismatch (expected %v, got %v)", reflect.TypeOf((*ctypes.Table)(nil)).Elem(), ctField.Type()), nil)
+		return &types.Table{Rows: rows}
+	}
+
+	// Step 3: Use unsafe to access unexported field (RISKY - see warning above)
 	// We can't use Interface() on unexported fields, so we use unsafe.Pointer
+	// This is the only way to access the data without forking the library
 	ctFieldPtr := unsafe.Pointer(ctField.UnsafeAddr())
 	tableCT := *(*ctypes.Table)(ctFieldPtr)
 
@@ -425,15 +507,21 @@ func (p *Parser) extractTextFromParagraphCT(para ctypes.Paragraph) string {
 }
 
 // extractImages extracts images from document relationships.
-func (p *Parser) extractImages(rootDoc *docx.RootDoc) ([]types.Image, error) {
+// Returns extracted images and adds warnings to data for any images that failed to extract.
+func (p *Parser) extractImages(rootDoc *docx.RootDoc, data *types.DocumentData) ([]types.Image, []types.Warning) {
 	var images []types.Image
+	imageCount := 0
+	failedCount := 0
 
 	// Iterate through document relationships to find images
 	for _, rel := range rootDoc.Document.DocRels.Relationships {
 		if strings.HasPrefix(rel.Type, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image") {
+			imageCount++
 			// Read image file from document
 			imageData, err := p.readImageFromDoc(rootDoc, rel.Target)
 			if err != nil {
+				failedCount++
+				p.addWarning(data, "image", fmt.Sprintf("failed to extract image '%s'", rel.Target), err)
 				continue // Skip images that can't be read
 			}
 
@@ -454,6 +542,11 @@ func (p *Parser) extractImages(rootDoc *docx.RootDoc) ([]types.Image, error) {
 				Height:   0, // Would need to extract from image metadata
 			})
 		}
+	}
+
+	// Add summary warning if some images failed
+	if failedCount > 0 {
+		p.addWarning(data, "image", fmt.Sprintf("failed to extract %d of %d images", failedCount, imageCount), nil)
 	}
 
 	return images, nil
