@@ -8,7 +8,7 @@
 # - Observability through comprehensive checks
 # - Pragmatic for CLI tools and team velocity
 
-# Configuration compatible with golangci-lint v1.x
+version: "2"
 
 run:
   timeout: 5m
@@ -78,13 +78,13 @@ issues:
 
 output:
   formats:
-    - format: colored-line-number
-  print-linter-name: true
+    colored-line-number:
+      print-linter-name: true
   show-stats: true
 
 severity:
   # Fail CI on any issue by default
-  default-severity: error
+  default: error
   
   # Override severity for specific linters
   rules:

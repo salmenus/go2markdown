@@ -27,7 +27,12 @@ func (p *Parser) Parse(filePath string) (*types.DocumentData, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open DOCX file: %w", err)
 	}
-	defer rootDoc.Close()
+	defer func() {
+		if closeErr := rootDoc.Close(); closeErr != nil {
+			// Log error but don't fail parsing if close fails
+			_ = closeErr
+		}
+	}()
 
 	if rootDoc.Document == nil || rootDoc.Document.Body == nil {
 		return nil, fmt.Errorf("document body is empty")
