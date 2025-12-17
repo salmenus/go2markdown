@@ -50,7 +50,7 @@ Feature suggestions are welcome. Please:
 1. Fork the repository
 2. Clone your fork:
    ```bash
-   git clone https://github.com/YOUR_USERNAME/go2markdown.git
+   git clone https://github.com/EdAmplified/go2markdown.git
    cd go2markdown
    ```
 3. Create a branch for your changes:
