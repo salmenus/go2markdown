@@ -8,7 +8,7 @@
 # - Observability through comprehensive checks
 # - Pragmatic for CLI tools and team velocity
 
-version: "2"
+# Configuration compatible with golangci-lint v1.x
 
 run:
   timeout: 5m
@@ -83,8 +83,10 @@ output:
   show-stats: true
 
 severity:
-  default: error  # Fail CI on any issue by default
+  # Fail CI on any issue by default
+  default-severity: error
   
+  # Override severity for specific linters
   rules:
     # Bug detectors always fail CI
     - linters: [errcheck, govet, staticcheck]
