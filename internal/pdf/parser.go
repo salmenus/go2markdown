@@ -98,6 +98,13 @@ func (p *Parser) Parse(filePath string) (*types.DocumentData, error) {
 		p.addWarning(data, "image", "failed to extract some images", err)
 	} else {
 		data.Images = images
+		// Add images to Elements slice (note: order may not be perfect as images are extracted separately)
+		for i := range data.Images {
+			data.Elements = append(data.Elements, types.Element{
+				Type:  types.ElementTypeImage,
+				Image: &data.Images[i],
+			})
+		}
 	}
 
 	// Extract tables if enabled
@@ -107,6 +114,13 @@ func (p *Parser) Parse(filePath string) (*types.DocumentData, error) {
 			p.addWarning(data, "table", "failed to extract some tables", err)
 		} else {
 			data.Tables = tables
+			// Add tables to Elements slice (note: order may not be perfect as tables are extracted separately)
+			for i := range data.Tables {
+				data.Elements = append(data.Elements, types.Element{
+					Type:  types.ElementTypeTable,
+					Table: &data.Tables[i],
+				})
+			}
 		}
 	}
 
@@ -168,6 +182,12 @@ func (p *Parser) extractTextBlocksByPage(r *pdf.Reader) ([]TextBlock, error) {
 			continue
 		}
 
+		// GetTextByRow() may return rows in bottom-to-top order
+		// Reverse the rows to get top-to-bottom reading order
+		for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
+			rows[i], rows[j] = rows[j], rows[i]
+		}
+
 		for _, row := range rows {
 			if len(row.Content) == 0 {
 				continue
@@ -213,6 +233,13 @@ func (p *Parser) extractTextBlocksByPage(r *pdf.Reader) ([]TextBlock, error) {
 
 			// Calculate averages
 			wordCount := float64(len(row.Content))
+
+			// Detect bold and italic from font name
+			// Font names often contain "Bold", "Italic", "BoldItalic", etc.
+			fontLower := strings.ToLower(fontName)
+			isBold := strings.Contains(fontLower, "bold")
+			isItalic := strings.Contains(fontLower, "italic") || strings.Contains(fontLower, "oblique")
+
 			blocks = append(blocks, TextBlock{
 				Text:     text,
 				FontSize: avgFontSize / wordCount,
@@ -220,10 +247,29 @@ func (p *Parser) extractTextBlocksByPage(r *pdf.Reader) ([]TextBlock, error) {
 				X:        avgX / wordCount,
 				Y:        avgY / wordCount,
 				Page:     pageNum,
-				Bold:     false, // Would need to check font name or use additional API
-				Italic:   false, // Would need to check font name or use additional API
+				Bold:     isBold,
+				Italic:   isItalic,
 			})
 		}
+	}
+
+	// Sort blocks by page number and Y coordinate (top to bottom)
+	// PDF coordinates: Y increases from bottom to top, so higher Y = top of page
+	// We want to process from top to bottom, so sort by page (ascending) and Y (descending)
+	// This ensures content appears in reading order
+	sort.Slice(blocks, func(i, j int) bool {
+		if blocks[i].Page != blocks[j].Page {
+			return blocks[i].Page < blocks[j].Page
+		}
+		// Higher Y = top of page, so we want descending order (top first)
+		return blocks[i].Y > blocks[j].Y
+	})
+
+	// If sorting by Y doesn't give correct order, reverse entire array
+	// (GetTextByRow may return rows in an order that doesn't match Y coordinates)
+	// Reverse blocks to get top-to-bottom reading order
+	for i, j := 0, len(blocks)-1; i < j; i, j = i+1, j-1 {
+		blocks[i], blocks[j] = blocks[j], blocks[i]
 	}
 
 	return blocks, nil
@@ -354,9 +400,15 @@ func (p *Parser) processTextBlock(block TextBlock, data *types.DocumentData, avg
 	if p.HeadingDetectionEnabled {
 		headingLevel := p.detectHeading(block, text, avgFontSize, headingThreshold, minHeadingSize)
 		if headingLevel > 0 && headingLevel <= 6 {
-			data.Headings = append(data.Headings, types.Heading{
+			heading := types.Heading{
 				Level: headingLevel,
 				Text:  strings.TrimSpace(text), // Clean up any extra spaces
+			}
+			data.Headings = append(data.Headings, heading)
+			// Add to Elements slice to preserve order
+			data.Elements = append(data.Elements, types.Element{
+				Type:    types.ElementTypeHeading,
+				Heading: &heading,
 			})
 			return // Skip adding as paragraph
 		}
@@ -416,13 +468,20 @@ func (p *Parser) processTextBlock(block TextBlock, data *types.DocumentData, avg
 			}
 		}
 		if listIndex == -1 {
-			data.Lists = append(data.Lists, types.List{
+			newList := types.List{
 				Ordered: listOrdered,
 				Items:   []types.ListItem{},
-			})
+			}
+			data.Lists = append(data.Lists, newList)
 			listIndex = len(data.Lists) - 1
+			// Add new list to Elements slice to preserve order
+			data.Elements = append(data.Elements, types.Element{
+				Type: types.ElementTypeList,
+				List: &data.Lists[listIndex],
+			})
 		}
 
+		// Add item to the list (the list element in Elements will reflect this since it points to the same list)
 		data.Lists[listIndex].Items = append(data.Lists[listIndex].Items, types.ListItem{
 			Text:  text,
 			Level: listLevel,
@@ -436,9 +495,15 @@ func (p *Parser) processTextBlock(block TextBlock, data *types.DocumentData, avg
 		Italic: block.Italic,
 	}
 
-	data.Paragraphs = append(data.Paragraphs, types.Paragraph{
+	para := types.Paragraph{
 		Text:       text,
 		Formatting: formatting,
+	}
+	data.Paragraphs = append(data.Paragraphs, para)
+	// Add to Elements slice to preserve order
+	data.Elements = append(data.Elements, types.Element{
+		Type:      types.ElementTypeParagraph,
+		Paragraph: &para,
 	})
 }
 
