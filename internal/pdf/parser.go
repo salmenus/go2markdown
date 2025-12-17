@@ -152,7 +152,11 @@ func (p *Parser) extractTextBlocks(filePath string) ([]TextBlock, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open PDF file with ledongthuc/pdf: %w", err)
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil && p.logger != nil {
+			p.logger.Debug("failed to close PDF file", "error", closeErr)
+		}
+	}()
 
 	// Use page-by-page extraction to get page numbers
 	// GetStyledTexts() doesn't provide page numbers, so we extract by page using GetTextByRow()
@@ -276,6 +280,86 @@ func (p *Parser) processTextBlocks(blocks []TextBlock, data *types.DocumentData)
 	}
 }
 
+// detectHeading attempts to detect if a text block is a heading and returns the heading level (1-6) or 0 if not a heading.
+func (p *Parser) detectHeading(block TextBlock, text string, avgFontSize, headingThreshold, minHeadingSize float64) int {
+	// Heuristic 1: Font size significantly larger than average
+	if block.FontSize >= headingThreshold && block.FontSize >= p.minHeadingFontSize {
+		sizeRatio := block.FontSize / avgFontSize
+		switch {
+		case sizeRatio >= 2.0:
+			return 1
+		case sizeRatio >= 1.7:
+			return 2
+		case sizeRatio >= 1.4:
+			return 3
+		case sizeRatio >= 1.2:
+			return 4
+		default:
+			return 5
+		}
+	}
+
+	// Heuristic 2: Bold text on its own line
+	if block.Bold && len(text) < 100 {
+		return 3 // Default to H3 for bold text
+	}
+
+	// Heuristic 3: Text that looks like a heading (short, all caps, etc.)
+	if len(text) < 80 {
+		upperCount := 0
+		for _, r := range text {
+			if r >= 'A' && r <= 'Z' {
+				upperCount++
+			}
+		}
+		if float64(upperCount)/float64(len(text)) > 0.7 && len(text) > 5 {
+			return 4
+		}
+	}
+
+	// Heuristic 4: Short phrases that could be headings (common in PDFs)
+	if len(text) < 60 {
+		words := strings.Fields(text)
+		if len(words) >= 1 && len(words) <= 5 && block.FontSize >= minHeadingSize {
+			textLower := strings.ToLower(text)
+			headingKeywords := []string{
+				"introduction", "overview", "summary", "conclusion",
+				"examples", "formatting", "lists", "table", "quote",
+				"text formatting", "sample document", "testing",
+				"text", "document", "sample",
+			}
+			for _, keyword := range headingKeywords {
+				if strings.Contains(textLower, keyword) {
+					return 2 // Default to H2 for section headings
+				}
+			}
+			// If not a keyword match but short and reasonable font size, might still be heading
+			if block.FontSize >= avgFontSize*0.95 {
+				return 3 // Default to H3
+			}
+		}
+	}
+
+	// Heuristic 5: Single word headings that are common section titles
+	if len(text) < 20 {
+		textTrimmed := strings.TrimSpace(text)
+		textTrimmed = strings.Join(strings.Fields(textTrimmed), " ")
+		words := strings.Fields(textTrimmed)
+		if len(words) == 1 {
+			wordLower := strings.ToLower(textTrimmed)
+			commonHeadings := []string{"table", "quote", "lists", "introduction", "examples",
+				"formatting", "text", "document", "sample", "overview", "summary"}
+			for _, heading := range commonHeadings {
+				if wordLower == heading {
+					return 2
+				}
+			}
+		}
+	}
+
+	return 0 // Not a heading
+}
+
 // processTextBlock processes a single text block and adds it to the document data.
 func (p *Parser) processTextBlock(block TextBlock, data *types.DocumentData, avgFontSize, headingThreshold, minHeadingSize float64) {
 	text := strings.TrimSpace(block.Text)
@@ -285,105 +369,8 @@ func (p *Parser) processTextBlock(block TextBlock, data *types.DocumentData, avg
 
 	// Detect headings if enabled
 	if p.HeadingDetectionEnabled {
-		isHeading := false
-		headingLevel := 0
-
-		// Heuristic 1: Font size significantly larger than average
-		if block.FontSize >= headingThreshold && block.FontSize >= p.minHeadingFontSize {
-			// Determine heading level based on font size
-			sizeRatio := block.FontSize / avgFontSize
-			if sizeRatio >= 2.0 {
-				headingLevel = 1
-			} else if sizeRatio >= 1.7 {
-				headingLevel = 2
-			} else if sizeRatio >= 1.4 {
-				headingLevel = 3
-			} else if sizeRatio >= 1.2 {
-				headingLevel = 4
-			} else {
-				headingLevel = 5
-			}
-			isHeading = true
-		}
-
-		// Heuristic 2: Bold text on its own line
-		if !isHeading && block.Bold && len(text) < 100 {
-			headingLevel = 3 // Default to H3 for bold text
-			isHeading = true
-		}
-
-		// Heuristic 3: Text that looks like a heading (short, all caps, etc.)
-		if !isHeading && len(text) < 80 {
-			upperCount := 0
-			for _, r := range text {
-				if r >= 'A' && r <= 'Z' {
-					upperCount++
-				}
-			}
-			if float64(upperCount)/float64(len(text)) > 0.7 && len(text) > 5 {
-				headingLevel = 4
-				isHeading = true
-			}
-		}
-
-		// Heuristic 4: Short phrases that could be headings (common in PDFs)
-		// Many PDFs use same font size for headings, so we detect by length and content
-		if !isHeading && len(text) < 60 {
-			words := strings.Fields(text)
-			// Headings are often 1-5 words
-			if len(words) >= 1 && len(words) <= 5 {
-				// If font size is at least close to average, it might be a heading
-				if block.FontSize >= minHeadingSize {
-					// Check if it's a common heading word/phrase
-					textLower := strings.ToLower(text)
-					headingKeywords := []string{
-						"introduction", "overview", "summary", "conclusion",
-						"examples", "formatting", "lists", "table", "quote",
-						"text formatting", "sample document", "testing",
-						"text", "document", "sample",
-					}
-					for _, keyword := range headingKeywords {
-						if strings.Contains(textLower, keyword) {
-							headingLevel = 2 // Default to H2 for section headings
-							isHeading = true
-							break
-						}
-					}
-					// If not a keyword match but short and reasonable font size, might still be heading
-					if !isHeading && block.FontSize >= avgFontSize*0.95 {
-						headingLevel = 3 // Default to H3
-						isHeading = true
-					}
-				}
-			}
-		}
-
-		// Heuristic 5: Single word headings that are common section titles
-		// These are often capitalized or title case
-		if !isHeading && len(text) < 20 {
-			textTrimmed := strings.TrimSpace(text)
-			// Remove any extra whitespace
-			textTrimmed = strings.Join(strings.Fields(textTrimmed), " ")
-			words := strings.Fields(textTrimmed)
-			if len(words) == 1 {
-				// Single word - check if it's a common heading word
-				wordLower := strings.ToLower(textTrimmed)
-				commonHeadings := []string{"table", "quote", "lists", "introduction", "examples",
-					"formatting", "text", "document", "sample", "overview", "summary"}
-				for _, heading := range commonHeadings {
-					if wordLower == heading {
-						// For common heading words, be very lenient with font size
-						// Many PDFs use same font size for headings as body text
-						// If it's a known heading word and short, treat it as a heading
-						headingLevel = 2
-						isHeading = true
-						break
-					}
-				}
-			}
-		}
-
-		if isHeading && headingLevel > 0 && headingLevel <= 6 {
+		headingLevel := p.detectHeading(block, text, avgFontSize, headingThreshold, minHeadingSize)
+		if headingLevel > 0 && headingLevel <= 6 {
 			data.Headings = append(data.Headings, types.Heading{
 				Level: headingLevel,
 				Text:  strings.TrimSpace(text), // Clean up any extra spaces
@@ -481,7 +468,11 @@ func (p *Parser) extractImages(filePath string) ([]types.Image, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open PDF file for image extraction: %w", err)
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil && p.logger != nil {
+			p.logger.Debug("failed to close file", "error", closeErr)
+		}
+	}()
 
 	// Extract images using pdfcpu
 	// ExtractImagesRaw returns []map[int]model.Image
@@ -591,7 +582,7 @@ func (p *Parser) extractTables(textBlocks []TextBlock) ([]types.Table, error) {
 	}
 
 	// Convert map to sorted slice
-	var sortedRows []RowGroup
+	sortedRows := make([]RowGroup, 0, len(rowGroups))
 	for y, cells := range rowGroups {
 		// Sort cells in row by X position
 		sort.Slice(cells, func(i, j int) bool {
