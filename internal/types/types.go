@@ -7,8 +7,18 @@ type DocumentData struct {
 	Paragraphs []Paragraph
 	Tables     []Table
 	Images     []Image
-	Lists      []List // DOCX only
-	Links      []Link // DOCX only
+	Lists      []List    // DOCX only
+	Links      []Link    // DOCX only
+	Warnings   []Warning // Parsing warnings (non-fatal issues)
+}
+
+// Warning represents a non-fatal parsing issue that occurred during document extraction.
+// Warnings allow users to know about partial failures (e.g., failed image extraction,
+// table extraction issues) without failing the entire parse operation.
+type Warning struct {
+	Category string // Category of warning: "image", "table", "link", "close", etc.
+	Message  string // Human-readable warning message
+	Error    error  // Optional underlying error (nil if no error)
 }
 
 // Heading represents a document heading with its level (1-6).
