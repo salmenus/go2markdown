@@ -93,7 +93,7 @@ func (p *Parser) extractParagraphContent(para *docx.Paragraph, rootDoc *docx.Roo
 	if ct.Property != nil && ct.Property.NumProp != nil {
 		isList = true
 		if ct.Property.NumProp.ILvl != nil {
-			listLevel = int(ct.Property.NumProp.ILvl.Val)
+			listLevel = ct.Property.NumProp.ILvl.Val
 		}
 		// Determine if ordered or unordered (simplified - would need to check numbering definition)
 		listOrdered = true // Default to ordered, could be improved
@@ -215,11 +215,12 @@ func (p *Parser) extractTextFromRun(run *ctypes.Run) (string, types.Formatting) 
 
 	// Extract text from run children
 	for _, runChild := range run.Children {
-		if runChild.Text != nil {
+		switch {
+		case runChild.Text != nil:
 			builder.WriteString(runChild.Text.Text)
-		} else if runChild.Break != nil {
+		case runChild.Break != nil:
 			builder.WriteString("\n")
-		} else if runChild.Tab != nil {
+		case runChild.Tab != nil:
 			builder.WriteString("\t")
 		}
 	}
@@ -356,19 +357,12 @@ func (p *Parser) extractTable(table *docx.Table) *types.Table {
 				if cell.Property.GridSpan != nil && cell.Property.GridSpan.Val > 0 {
 					colSpan = cell.Property.GridSpan.Val
 				}
-				// Check for horizontal merge (colspan continuation)
-				if cell.Property.HMerge != nil && cell.Property.HMerge.Val != nil {
-					// If Val is "continue", this cell is part of a merged region
-					// The actual colspan is determined by GridSpan on the first cell
-					// For now, we keep colSpan from GridSpan
-				}
-				// Check for vertical merge (rowspan)
-				if cell.Property.VMerge != nil && cell.Property.VMerge.Val != nil {
-					// If Val is "restart", this is the start of a vertical merge
-					// If Val is "continue", this cell continues a vertical merge
-					// RowSpan calculation is complex and requires tracking across rows
-					// For now, we use default rowSpan of 1
-				}
+				// Note: HMerge and VMerge are detected but not fully processed yet
+				// - HMerge: Horizontal merge (colspan continuation) - colspan handled via GridSpan
+				// - VMerge: Vertical merge (rowspan) - requires cross-row tracking for full implementation
+				// For now, we use default rowSpan of 1
+				_ = cell.Property.HMerge
+				_ = cell.Property.VMerge
 			}
 
 			cells = append(cells, types.Cell{
