@@ -78,8 +78,9 @@ issues:
 
 output:
   formats:
-    colored-line-number:
+    text:
       print-linter-name: true
+      print-issued-lines: true
   show-stats: true
 
 severity:
