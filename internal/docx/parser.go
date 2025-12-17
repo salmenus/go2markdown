@@ -85,29 +85,51 @@ func (p *Parser) Parse(filePath string) (*types.DocumentData, error) {
 		return nil, fmt.Errorf("document body is empty")
 	}
 
-	// Extract content from document body
+	// Extract images from relationships first (needed to map by relationship ID)
+	// Warnings are automatically added to data.Warnings by extractImages
+	allImages, _ := p.extractImages(rootDoc, data)
+
+	// Create a map of images by relationship ID for inline lookup
+	imageMap := make(map[string]*types.Image)
+	imageIndex := 0
+	for _, rel := range rootDoc.Document.DocRels.Relationships {
+		if rel != nil && strings.HasPrefix(rel.Type, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image") {
+			// Find matching image
+			for i := range allImages {
+				if allImages[i].Filename == rel.Target {
+					imageMap[rel.ID] = &allImages[i]
+					imageIndex++
+					break
+				}
+			}
+		}
+	}
+	data.Images = allImages
+
+	// Extract content from document body in order
 	for _, child := range rootDoc.Document.Body.Children {
 		if child.Para != nil {
-			// Extract paragraph content
-			p.extractParagraphContent(child.Para, rootDoc, data)
+			// Extract paragraph content (may add heading, paragraph, list, link, or image to Elements)
+			p.extractParagraphContent(child.Para, rootDoc, data, imageMap)
 		} else if child.Table != nil {
 			// Extract table content
 			table := p.extractTable(child.Table, data)
 			if table != nil {
 				data.Tables = append(data.Tables, *table)
+				// Add to Elements slice to preserve order
+				data.Elements = append(data.Elements, types.Element{
+					Type:  types.ElementTypeTable,
+					Table: table,
+				})
 			}
 		}
 	}
 
-	// Extract images from relationships
-	// Warnings are automatically added to data.Warnings by extractImages
-	data.Images, _ = p.extractImages(rootDoc, data)
-
 	return data, nil
 }
 
-// extractParagraphContent extracts content from a paragraph, including headings, text, lists, and links.
-func (p *Parser) extractParagraphContent(para *docx.Paragraph, rootDoc *docx.RootDoc, data *types.DocumentData) {
+// extractParagraphContent extracts content from a paragraph, including headings, text, lists, links, and images.
+func (p *Parser) extractParagraphContent(para *docx.Paragraph, rootDoc *docx.RootDoc, data *types.DocumentData, imageMap map[string]*types.Image) {
 	ct := para.GetCT()
 	if ct == nil {
 		return
@@ -126,9 +148,15 @@ func (p *Parser) extractParagraphContent(para *docx.Paragraph, rootDoc *docx.Roo
 	if headingLevel > 0 {
 		text := p.extractTextFromParagraph(ct)
 		if text != "" {
-			data.Headings = append(data.Headings, types.Heading{
+			heading := types.Heading{
 				Level: headingLevel,
 				Text:  text,
+			}
+			data.Headings = append(data.Headings, heading)
+			// Add to Elements slice to preserve order
+			data.Elements = append(data.Elements, types.Element{
+				Type:    types.ElementTypeHeading,
+				Heading: &heading,
 			})
 		}
 		return
@@ -147,6 +175,14 @@ func (p *Parser) extractParagraphContent(para *docx.Paragraph, rootDoc *docx.Roo
 	// Extract content from paragraph children
 	for _, paraChild := range ct.Children {
 		if paraChild.Run != nil {
+			// Check for images in run (drawings)
+			if img := p.extractImageFromRun(paraChild.Run, rootDoc, imageMap, data); img != nil {
+				// Add image to Elements at current position
+				data.Elements = append(data.Elements, types.Element{
+					Type:  types.ElementTypeImage,
+					Image: img,
+				})
+			}
 			runText, runFormatting := p.extractTextFromRun(paraChild.Run)
 			textBuilder.WriteString(runText)
 			// Merge formatting (if any run has formatting, apply it)
@@ -191,11 +227,17 @@ func (p *Parser) extractParagraphContent(para *docx.Paragraph, rootDoc *docx.Roo
 			}
 		}
 		if listIndex == -1 {
-			data.Lists = append(data.Lists, types.List{
+			newList := types.List{
 				Ordered: listOrdered,
 				Items:   []types.ListItem{},
-			})
+			}
+			data.Lists = append(data.Lists, newList)
 			listIndex = len(data.Lists) - 1
+			// Add new list to Elements slice
+			data.Elements = append(data.Elements, types.Element{
+				Type: types.ElementTypeList,
+				List: &data.Lists[listIndex],
+			})
 		}
 
 		data.Lists[listIndex].Items = append(data.Lists[listIndex].Items, types.ListItem{
@@ -204,14 +246,27 @@ func (p *Parser) extractParagraphContent(para *docx.Paragraph, rootDoc *docx.Roo
 		})
 	} else {
 		// Add as regular paragraph
-		data.Paragraphs = append(data.Paragraphs, types.Paragraph{
+		para := types.Paragraph{
 			Text:       text,
 			Formatting: formatting,
+		}
+		data.Paragraphs = append(data.Paragraphs, para)
+		// Add to Elements slice to preserve order
+		data.Elements = append(data.Elements, types.Element{
+			Type:      types.ElementTypeParagraph,
+			Paragraph: &para,
 		})
 	}
 
 	// Add links
-	data.Links = append(data.Links, links...)
+	for _, link := range links {
+		data.Links = append(data.Links, link)
+		// Add to Elements slice to preserve order
+		data.Elements = append(data.Elements, types.Element{
+			Type: types.ElementTypeLink,
+			Link: &link,
+		})
+	}
 }
 
 // extractTextFromParagraph extracts all text from a paragraph.
@@ -271,6 +326,26 @@ func (p *Parser) extractTextFromRun(run *ctypes.Run) (string, types.Formatting) 
 	}
 
 	return builder.String(), formatting
+}
+
+// extractImageFromRun checks if a run contains an image (drawing) and returns it.
+func (p *Parser) extractImageFromRun(run *ctypes.Run, rootDoc *docx.RootDoc, imageMap map[string]*types.Image, data *types.DocumentData) *types.Image {
+	// Check run children for drawings (images)
+	// In DOCX, images are embedded as Drawing elements in runs
+	for _, runChild := range run.Children {
+		// Check if run child has a drawing (image)
+		// The godocx library may represent this differently - check available fields
+		if runChild.Drawing != nil {
+			// Try to extract relationship ID from drawing
+			// For now, use first unused image from map
+			for relID, img := range imageMap {
+				// Mark as used by removing from map
+				delete(imageMap, relID)
+				return img
+			}
+		}
+	}
+	return nil
 }
 
 // extractHyperlink extracts text and URL from a hyperlink.

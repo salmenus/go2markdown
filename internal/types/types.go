@@ -1,15 +1,42 @@
 package types
 
+// ElementType represents the type of a document element.
+type ElementType int
+
+const (
+	ElementTypeHeading ElementType = iota
+	ElementTypeParagraph
+	ElementTypeTable
+	ElementTypeImage
+	ElementTypeList
+	ElementTypeLink
+)
+
+// Element represents a single document element with its type and data.
+// This preserves document order by allowing elements to be stored in sequence.
+type Element struct {
+	Type      ElementType
+	Heading   *Heading
+	Paragraph *Paragraph
+	Table     *Table
+	Image     *Image
+	List      *List
+	Link      *Link
+}
+
 // DocumentData represents extracted document content from DOCX or PDF files.
 // This is the common data structure used by both parsers before conversion to Markdown.
+// Elements preserves document order if populated by the parser.
+// The individual slices (Headings, Paragraphs, etc.) are kept for backward compatibility.
 type DocumentData struct {
-	Headings   []Heading
-	Paragraphs []Paragraph
-	Tables     []Table
-	Images     []Image
-	Lists      []List    // DOCX only
-	Links      []Link    // DOCX only
-	Warnings   []Warning // Parsing warnings (non-fatal issues)
+	Elements   []Element   // Ordered sequence of elements (preserves document structure)
+	Headings   []Heading   // All headings (for backward compatibility)
+	Paragraphs []Paragraph // All paragraphs (for backward compatibility)
+	Tables     []Table     // All tables (for backward compatibility)
+	Images     []Image     // All images (for backward compatibility)
+	Lists      []List      // All lists (for backward compatibility, DOCX only)
+	Links      []Link      // All links (for backward compatibility, DOCX only)
+	Warnings   []Warning   // Parsing warnings (non-fatal issues)
 }
 
 // Warning represents a non-fatal parsing issue that occurred during document extraction.

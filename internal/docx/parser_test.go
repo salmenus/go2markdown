@@ -889,7 +889,7 @@ func TestExtractParagraphContent(t *testing.T) {
 
 	// Test paragraph with nil CT
 	para := &docx.Paragraph{}
-	parser.extractParagraphContent(para, rootDoc, data)
+	parser.extractParagraphContent(para, rootDoc, data, make(map[string]*types.Image))
 	// Should not panic and not add anything
 	if len(data.Headings) != 0 || len(data.Paragraphs) != 0 {
 		t.Error("extractParagraphContent with nil CT should not add anything")
