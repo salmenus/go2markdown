@@ -78,14 +78,9 @@ issues:
 
 output:
   formats:
-    text:
-      print-linter-name: true
-      print-issued-lines: true
-  sort-order:
-    - linter    # Group by linter for easier triage
-    - severity  # Then by severity
-    - file      # Then by location
-  show-stats: true  # Visibility into what's being caught
+    - format: colored-line-number
+  print-linter-name: true
+  show-stats: true
 
 severity:
   default: error  # Fail CI on any issue by default
