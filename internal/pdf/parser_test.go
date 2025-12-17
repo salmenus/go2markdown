@@ -1,6 +1,7 @@
 package pdf
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -229,7 +230,8 @@ func TestAddWarning_WithError(t *testing.T) {
 	}
 
 	warning := data.Warnings[0]
-	if warning.Error != testErr {
+	// Check if error matches using errors.Is (handles wrapped errors)
+	if !errors.Is(warning.Error, testErr) {
 		t.Error("Warning error was not set correctly")
 	}
 }
@@ -326,6 +328,117 @@ func TestParse_WithRealFiles(t *testing.T) {
 	}
 }
 
+// logHeadings logs heading information for debugging.
+func logHeadings(t *testing.T, data *types.DocumentData) {
+	if len(data.Headings) > 0 {
+		t.Logf("\n📋 Headings:")
+		for i, heading := range data.Headings {
+			if i < 10 {
+				t.Logf("  H%d: %s", heading.Level, heading.Text)
+			}
+		}
+		if len(data.Headings) > 10 {
+			t.Logf("  ... and %d more headings", len(data.Headings)-10)
+		}
+	} else {
+		t.Logf("\n📋 Headings: None detected")
+		if len(data.Paragraphs) > 0 {
+			t.Logf("  First 15 paragraphs (for debugging):")
+			for i, para := range data.Paragraphs {
+				if i < 15 {
+					preview := para.Text
+					if len(preview) > 100 {
+						preview = preview[:100] + "..."
+					}
+					formatInfo := ""
+					if para.Formatting.Bold {
+						formatInfo += " [BOLD]"
+					}
+					if para.Formatting.Italic {
+						formatInfo += " [ITALIC]"
+					}
+					t.Logf("    %2d: [len=%3d]%s %s", i+1, len(para.Text), formatInfo, preview)
+				}
+			}
+			if len(data.Paragraphs) > 15 {
+				t.Logf("    ... and %d more paragraphs", len(data.Paragraphs)-15)
+			}
+		}
+	}
+}
+
+// logLists logs list information for debugging.
+func logLists(t *testing.T, data *types.DocumentData) {
+	if len(data.Lists) > 0 {
+		t.Logf("\n📝 Lists:")
+		for i, list := range data.Lists {
+			listType := "unordered"
+			if list.Ordered {
+				listType = "ordered"
+			}
+			t.Logf("  List %d (%s): %d items", i+1, listType, len(list.Items))
+			for j, item := range list.Items {
+				if j < 3 {
+					t.Logf("    - %s", item.Text)
+				}
+			}
+			if len(list.Items) > 3 {
+				t.Logf("    ... and %d more items", len(list.Items)-3)
+			}
+		}
+	} else {
+		t.Logf("\n📝 Lists: None detected")
+	}
+}
+
+// logTables logs table information for debugging.
+func logTables(t *testing.T, data *types.DocumentData) {
+	if len(data.Tables) > 0 {
+		t.Logf("\n📊 Tables:")
+		for i, table := range data.Tables {
+			if i < 5 {
+				t.Logf("  Table %d: %d rows", i+1, len(table.Rows))
+				if len(table.Rows) > 0 {
+					t.Logf("    First row: %d cells", len(table.Rows[0]))
+				}
+			}
+		}
+		if len(data.Tables) > 5 {
+			t.Logf("  ... and %d more tables", len(data.Tables)-5)
+		}
+	}
+}
+
+// logImages logs image information for debugging.
+func logImages(t *testing.T, data *types.DocumentData) {
+	if len(data.Images) > 0 {
+		t.Logf("\n🖼️  Images:")
+		for i, img := range data.Images {
+			if i < 5 {
+				t.Logf("  Image %d: %s (%dx%d, format: %s)", i+1, img.Filename, img.Width, img.Height, img.Format)
+			}
+		}
+		if len(data.Images) > 5 {
+			t.Logf("  ... and %d more images", len(data.Images)-5)
+		}
+	}
+}
+
+// logWarnings logs warning information for debugging.
+func logWarnings(t *testing.T, data *types.DocumentData) {
+	if len(data.Warnings) > 0 {
+		t.Logf("\n⚠️  Warnings:")
+		for i, warning := range data.Warnings {
+			if i < 10 {
+				t.Logf("  [%s] %s", warning.Category, warning.Message)
+			}
+		}
+		if len(data.Warnings) > 10 {
+			t.Logf("  ... and %d more warnings", len(data.Warnings)-10)
+		}
+	}
+}
+
 // TestParser_WithRealFile tests Parse with a real PDF file specified via PDF_FILE environment variable.
 // This allows testing with any PDF file independently.
 func TestParser_WithRealFile(t *testing.T) {
@@ -336,10 +449,8 @@ func TestParser_WithRealFile(t *testing.T) {
 
 	// Resolve relative paths relative to the test file location
 	if !filepath.IsAbs(pdfFile) {
-		// Get the directory of this test file
 		_, testFile, _, _ := runtime.Caller(0)
 		testDir := filepath.Dir(testFile)
-		// Resolve relative to go2markdown root
 		go2markdownRoot := filepath.Join(testDir, "..", "..")
 		pdfFile = filepath.Join(go2markdownRoot, pdfFile)
 	}
@@ -362,108 +473,11 @@ func TestParser_WithRealFile(t *testing.T) {
 	t.Logf("  Images: %d", len(data.Images))
 	t.Logf("  Warnings: %d", len(data.Warnings))
 
-	// Display headings
-	if len(data.Headings) > 0 {
-		t.Logf("\n📋 Headings:")
-		for i, heading := range data.Headings {
-			if i < 10 { // Show first 10 headings
-				t.Logf("  H%d: %s", heading.Level, heading.Text)
-			}
-		}
-		if len(data.Headings) > 10 {
-			t.Logf("  ... and %d more headings", len(data.Headings)-10)
-		}
-	} else {
-		t.Logf("\n📋 Headings: None detected")
-		// Show first few paragraphs to help debug heading detection
-		if len(data.Paragraphs) > 0 {
-			t.Logf("  First 15 paragraphs (for debugging):")
-			for i, para := range data.Paragraphs {
-				if i < 15 {
-					preview := para.Text
-					if len(preview) > 100 {
-						preview = preview[:100] + "..."
-					}
-					// Show text length and formatting info
-					formatInfo := ""
-					if para.Formatting.Bold {
-						formatInfo += " [BOLD]"
-					}
-					if para.Formatting.Italic {
-						formatInfo += " [ITALIC]"
-					}
-					t.Logf("    %2d: [len=%3d]%s %s", i+1, len(para.Text), formatInfo, preview)
-				}
-			}
-			if len(data.Paragraphs) > 15 {
-				t.Logf("    ... and %d more paragraphs", len(data.Paragraphs)-15)
-			}
-		}
-	}
-
-	// Display lists
-	if len(data.Lists) > 0 {
-		t.Logf("\n📝 Lists:")
-		for i, list := range data.Lists {
-			listType := "unordered"
-			if list.Ordered {
-				listType = "ordered"
-			}
-			t.Logf("  List %d (%s): %d items", i+1, listType, len(list.Items))
-			for j, item := range list.Items {
-				if j < 3 { // Show first 3 items
-					t.Logf("    - %s", item.Text)
-				}
-			}
-			if len(list.Items) > 3 {
-				t.Logf("    ... and %d more items", len(list.Items)-3)
-			}
-		}
-	} else {
-		t.Logf("\n📝 Lists: None detected")
-	}
-
-	// Display table info
-	if len(data.Tables) > 0 {
-		t.Logf("\n📊 Tables:")
-		for i, table := range data.Tables {
-			if i < 5 { // Show first 5 tables
-				t.Logf("  Table %d: %d rows", i+1, len(table.Rows))
-				if len(table.Rows) > 0 {
-					t.Logf("    First row: %d cells", len(table.Rows[0]))
-				}
-			}
-		}
-		if len(data.Tables) > 5 {
-			t.Logf("  ... and %d more tables", len(data.Tables)-5)
-		}
-	}
-
-	// Display image info
-	if len(data.Images) > 0 {
-		t.Logf("\n🖼️  Images:")
-		for i, img := range data.Images {
-			if i < 5 { // Show first 5 images
-				t.Logf("  Image %d: %s (%dx%d, format: %s)", i+1, img.Filename, img.Width, img.Height, img.Format)
-			}
-		}
-		if len(data.Images) > 5 {
-			t.Logf("  ... and %d more images", len(data.Images)-5)
-		}
-	}
-
-	// Display warnings if any
-	if len(data.Warnings) > 0 {
-		t.Logf("\n⚠️  Warnings:")
-		for i, warning := range data.Warnings {
-			if i < 10 { // Show first 10 warnings
-				t.Logf("  [%s] %s", warning.Category, warning.Message)
-			}
-		}
-		if len(data.Warnings) > 10 {
-			t.Logf("  ... and %d more warnings", len(data.Warnings)-10)
-		}
-	}
+	logHeadings(t, data)
+	logLists(t, data)
+	logTables(t, data)
+	logImages(t, data)
+	logWarnings(t, data)
 
 	// Verify we extracted some content
 	totalElements := len(data.Headings) + len(data.Paragraphs) + len(data.Tables) + len(data.Images)
@@ -478,8 +492,6 @@ func TestParser_WithRealFile(t *testing.T) {
 	// Debug: Show raw text blocks if headings/lists/tables weren't detected
 	if len(data.Headings) == 0 && len(data.Lists) == 0 && len(data.Tables) == 0 && len(data.Paragraphs) > 0 {
 		t.Logf("\n🔍 Debug: Raw text extraction (first 20 blocks):")
-		// Re-extract to show raw blocks (we need to call extractTextBlocks directly)
-		// For now, show paragraphs with their characteristics
 		t.Logf("  Showing first 20 paragraphs to understand structure:")
 		for i, para := range data.Paragraphs {
 			if i < 20 {
