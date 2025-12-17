@@ -320,7 +320,6 @@ func TestParse_WithRealFiles(t *testing.T) {
 				t.Logf("Warning: No content extracted from %s", tt.filePath)
 			}
 
-			// Log summary for debugging
 			t.Logf("  Headings: %d, Paragraphs: %d, Tables: %d, Images: %d, Warnings: %d",
 				len(data.Headings), len(data.Paragraphs), len(data.Tables),
 				len(data.Images), len(data.Warnings))
@@ -328,7 +327,7 @@ func TestParse_WithRealFiles(t *testing.T) {
 	}
 }
 
-// logHeadings logs heading information for debugging.
+// logHeadings logs heading information.
 func logHeadings(t *testing.T, data *types.DocumentData) {
 	if len(data.Headings) > 0 {
 		t.Logf("\n📋 Headings:")
@@ -343,7 +342,7 @@ func logHeadings(t *testing.T, data *types.DocumentData) {
 	} else {
 		t.Logf("\n📋 Headings: None detected")
 		if len(data.Paragraphs) > 0 {
-			t.Logf("  First 15 paragraphs (for debugging):")
+			t.Logf("  First 15 paragraphs:")
 			for i, para := range data.Paragraphs {
 				if i < 15 {
 					preview := para.Text
@@ -367,7 +366,7 @@ func logHeadings(t *testing.T, data *types.DocumentData) {
 	}
 }
 
-// logLists logs list information for debugging.
+// logLists logs list information.
 func logLists(t *testing.T, data *types.DocumentData) {
 	if len(data.Lists) > 0 {
 		t.Logf("\n📝 Lists:")
@@ -391,7 +390,7 @@ func logLists(t *testing.T, data *types.DocumentData) {
 	}
 }
 
-// logTables logs table information for debugging.
+// logTables logs table information.
 func logTables(t *testing.T, data *types.DocumentData) {
 	if len(data.Tables) > 0 {
 		t.Logf("\n📊 Tables:")
@@ -409,7 +408,7 @@ func logTables(t *testing.T, data *types.DocumentData) {
 	}
 }
 
-// logImages logs image information for debugging.
+// logImages logs image information.
 func logImages(t *testing.T, data *types.DocumentData) {
 	if len(data.Images) > 0 {
 		t.Logf("\n🖼️  Images:")
@@ -424,7 +423,7 @@ func logImages(t *testing.T, data *types.DocumentData) {
 	}
 }
 
-// logWarnings logs warning information for debugging.
+// logWarnings logs warning information.
 func logWarnings(t *testing.T, data *types.DocumentData) {
 	if len(data.Warnings) > 0 {
 		t.Logf("\n⚠️  Warnings:")
@@ -489,21 +488,6 @@ func TestParser_WithRealFile(t *testing.T) {
 		t.Logf("   3. PDF has no extractable content")
 	}
 
-	// Debug: Show raw text blocks if headings/lists/tables weren't detected
-	if len(data.Headings) == 0 && len(data.Lists) == 0 && len(data.Tables) == 0 && len(data.Paragraphs) > 0 {
-		t.Logf("\n🔍 Debug: Raw text extraction (first 20 blocks):")
-		t.Logf("  Showing first 20 paragraphs to understand structure:")
-		for i, para := range data.Paragraphs {
-			if i < 20 {
-				preview := para.Text
-				if len(preview) > 80 {
-					preview = preview[:80] + "..."
-				}
-				words := len(strings.Fields(para.Text))
-				t.Logf("    %2d: [words=%2d, len=%3d] %s", i+1, words, len(para.Text), preview)
-			}
-		}
-	}
 }
 
 // Note: Some tests are skipped if test files don't exist or if certain

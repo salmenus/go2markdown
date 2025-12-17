@@ -90,23 +90,6 @@ func (p *Parser) Parse(filePath string) (*types.DocumentData, error) {
 	}
 
 	// Process text blocks into paragraphs and detect headings
-	if p.logger != nil {
-		p.logger.Debug("extracted text blocks", "count", len(textBlocks))
-		if len(textBlocks) > 0 {
-			// Log first few blocks for debugging
-			for i, block := range textBlocks {
-				if i < 10 {
-					p.logger.Debug("text block",
-						"index", i,
-						"text", block.Text[:min(len(block.Text), 60)],
-						"fontSize", block.FontSize,
-						"page", block.Page,
-						"y", block.Y,
-					)
-				}
-			}
-		}
-	}
 	p.processTextBlocks(textBlocks, data)
 
 	// Extract images - need to open file again as ReadSeeker
@@ -488,14 +471,10 @@ func (p *Parser) extractImages(filePath string) ([]types.Image, error) {
 	// - Each element in the slice represents one image extraction attempt
 	// - Each map has page number as key and image as value
 	// - Empty maps in the slice should be skipped
-	for mapIndex, pageMap := range imageMaps {
+	for _, pageMap := range imageMaps {
 		// Skip empty maps
 		if len(pageMap) == 0 {
 			continue
-		}
-
-		if p.logger != nil {
-			p.logger.Debug("processing image map", "mapIndex", mapIndex, "entries", len(pageMap))
 		}
 
 		for pageNum, img := range pageMap {
@@ -510,21 +489,14 @@ func (p *Parser) extractImages(filePath string) ([]types.Image, error) {
 			imageBytes, readErr := io.ReadAll(img)
 			if readErr != nil {
 				if p.logger != nil {
-					p.logger.Debug("failed to read image data", "page", pageNum, "mapIndex", mapIndex, "error", readErr)
+					p.logger.Debug("failed to read image data", "page", pageNum, "error", readErr)
 				}
 				continue
 			}
 
 			// Skip empty images
 			if len(imageBytes) == 0 {
-				if p.logger != nil {
-					p.logger.Debug("skipping empty image", "page", pageNum, "mapIndex", mapIndex)
-				}
 				continue
-			}
-
-			if p.logger != nil {
-				p.logger.Debug("extracted image", "page", pageNum, "format", format, "size", len(imageBytes), "width", img.Width, "height", img.Height)
 			}
 
 			images = append(images, types.Image{
@@ -537,10 +509,6 @@ func (p *Parser) extractImages(filePath string) ([]types.Image, error) {
 			})
 			imageIndex++
 		}
-	}
-
-	if p.logger != nil {
-		p.logger.Debug("total images extracted", "count", len(images), "totalMaps", len(imageMaps))
 	}
 
 	// Note: pdfcpu's ExtractImagesRaw may not extract all images from a PDF.
@@ -705,12 +673,4 @@ func abs(x float64) float64 {
 // roundToTolerance rounds a value to the nearest multiple of tolerance.
 func roundToTolerance(value, tolerance float64) float64 {
 	return float64(int(value/tolerance+0.5)) * tolerance
-}
-
-// min returns the minimum of two integers.
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
