@@ -208,9 +208,11 @@ jobs:
           
           found_sensitive=false
           for pattern in "${sensitive_patterns[@]}"; do
-            if find . -name "$pattern" -not -path "*/node_modules/*" | grep -q .; then
+            # Find matching files, excluding node_modules and .example files
+            matches=$(find . -name "$pattern" -not -path "*/node_modules/*" -not -name "*.example" 2>/dev/null || true)
+            if [ -n "$matches" ]; then
               echo "❌ Found sensitive file matching: $pattern"
-              find . -name "$pattern" -not -path "*/node_modules/*"
+              echo "$matches"
               found_sensitive=true
             fi
           done
