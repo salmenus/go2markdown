@@ -215,7 +215,7 @@ go2markdown/
 ### Dependencies
 
 - Prefer standard library when possible
-- Use well-maintained, MIT-licensed dependencies
+- Use well-maintained dependencies with permissive licenses (MIT, Apache 2.0)
 - Keep dependencies minimal
 - Document why external dependencies are needed
 

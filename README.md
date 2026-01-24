@@ -4,7 +4,7 @@
 [![Go Report Card](https://goreportcard.com/badge/github.com/edamplified/go2markdown)](https://goreportcard.com/report/github.com/edamplified/go2markdown)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-**go2markdown** is an open-source Go library for converting DOCX and PDF files to Markdown format. It provides a clean, comprehensive API for document conversion using only Go-native libraries.
+**go2markdown** is an open-source Go library for converting DOCX and PDF files to Markdown format. It provides a clean, comprehensive API for document conversion with no CGO or system dependencies required.
 
 ---
 
@@ -15,7 +15,7 @@ go2markdown enables programmatic conversion of Microsoft Word documents (DOCX) a
 **Key Features:**
 - DOCX to Markdown conversion
 - PDF to Markdown conversion
-- Pure Go implementation with no external dependencies
+- Pure Go implementation with no CGO or system dependencies
 - Published to [pkg.go.dev](https://pkg.go.dev/github.com/edamplified/go2markdown)
 - MIT licensed with Apache 2.0 compatible dependencies
 
